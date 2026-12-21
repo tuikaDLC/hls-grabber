@@ -1,0 +1,9 @@
+{
+  "name": "hls-grabber",
+  "private": true,
+  "type": "module",
+  "description": "ページが読み込んだ動画を検出して保存する Chrome 拡張機能",
+  "scripts": {
+    "test": "node tests/unit.mjs && node tests/detect.mjs && node tests/dash.mjs && node tests/background.mjs"
+  }
+}

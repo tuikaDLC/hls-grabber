@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4.5-4.5M12 14 7.5 9.5M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>HLS Grabber</span>
+  </div>
+  <div class="tools">
+    <button id="dismissAll" class="ghost" title="候補をすべて消す" hidden>すべて消去</button>
+    <button id="gear" class="icon" title="設定" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="site" id="site" hidden></div>
+
+<section id="settings" class="settings" hidden>
+  <label class="row">
+    <span>
+      <b>HLS を MP4 に変換</b>
+      <small>.ts で配信される動画を ffmpeg.wasm で変換(1.5GB まで)</small>
+    </span>
+    <input type="checkbox" id="mp4" class="switch">
+  </label>
+  <div class="row col">
+    <span>
+      <b>保存先</b>
+      <small>Chrome のダウンロードフォルダの中に作るフォルダ名(空欄ならダウンロードフォルダ直下)</small>
+    </span>
+    <div class="folder">
+      <span class="prefix">ダウンロード /</span>
+      <input id="folder" placeholder="例: Videos" spellcheck="false">
+    </div>
+    <button id="openDlSettings" class="link">ダウンロードフォルダ自体を変更する(Chrome の設定)</button>
+  </div>
+  <div class="row col">
+    <span>
+      <b>ファイル名のひな形</b>
+      <small>{title} 保存名 / {user} 投稿者 / {service} サービス / {date} 日付 / {time} 時刻 / {quality} 画質 / {id} 投稿ID</small>
+    </span>
+    <input id="nameTpl" class="text" placeholder="{title}" spellcheck="false">
+    <small class="preview" id="tplPreview"></small>
+  </div>
+  <label class="row">
+    <span>
+      <b>字幕も保存</b>
+      <small>字幕トラックがあれば .vtt / .srt で動画と一緒に保存します</small>
+    </span>
+    <input type="checkbox" id="subs" class="switch">
+  </label>
+  <label class="row">
+    <span>
+      <b>保存が終わったら通知</b>
+      <small>デスクトップ通知を出します。クリックで保存先を開きます</small>
+    </span>
+    <input type="checkbox" id="notify" class="switch">
+  </label>
+  <label class="row">
+    <span>
+      <b>サービスごとにフォルダを分ける</b>
+      <small>例: ダウンロード / Videos / Instagram / …</small>
+    </span>
+    <input type="checkbox" id="bySvc" class="switch">
+  </label>
+  <label class="row">
+    <span>
+      <b>毎回保存先を選ぶ</b>
+      <small>保存のたびに「名前を付けて保存」画面を出し、任意の場所を選べます</small>
+    </span>
+    <input type="checkbox" id="saveAs" class="switch">
+  </label>
+  <div class="row">
+    <span><b>同時ダウンロード数</b></span>
+    <div class="seg" id="par" role="radiogroup">
+      <button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button>
+    </div>
+  </div>
+</section>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="found" aria-selected="true">候補<span class="n" id="nFound"></span></button>
+  <button role="tab" data-tab="active" aria-selected="false">DL中<span class="n" id="nActive"></span></button>
+  <button role="tab" data-tab="done" aria-selected="false">保存済み<span class="n" id="nDone"></span></button>
+</nav>
+
+<section class="pane" id="pane-found" role="tabpanel">
+  <div id="list"><div class="empty"><div class="spinner"></div>読み込み中…</div></div>
+  <div class="bulk" id="bulk" hidden>
+    <span id="bulkN"></span>
+    <button id="bulkAll" class="ghost">すべて選択</button>
+    <button id="bulkSave" class="primary">選択したものを保存</button>
+  </div>
+</section>
+
+<section class="pane" id="pane-active" role="tabpanel" hidden>
+  <div id="activeList"></div>
+</section>
+
+<section class="pane" id="pane-done" role="tabpanel" hidden>
+  <div class="sechead" id="doneHead" hidden>
+    <input id="hq" class="search" type="search" placeholder="履歴を検索(タイトル・サービス・ファイル名)">
+    <button id="jclear" class="ghost">履歴を消去</button>
+  </div>
+  <div id="doneList"></div>
+</section>
+<script type="module" src="popup.js"></script>
+</body>
+</html>
