@@ -57,10 +57,11 @@ export function classify({ url, type, statusCode, responseHeaders }) {
 
   // YouTube の配信(googlevideo)は対象外(利用規約で保存が禁止されているため)
   if (/(^|\.)googlevideo\.com$/i.test(u.hostname)) return null;
+  // 失敗・リダイレクトの応答は対象外(リダイレクト先は別のリクエストとして届く)
+  if (statusCode && statusCode >= 300) return null;
   const tw = twitterAsset(u);
   if (HLS_TYPE.test(ct) || /\.m3u8$/i.test(u.pathname)) return { kind: "hls", url, ...(tw ? { asset: tw } : {}) };
   if (DASH_TYPE.test(ct) || /\.mpd$/i.test(u.pathname)) return { kind: "dash", url };
-  if (statusCode && statusCode >= 300) return null;
 
   if (FB_HOST.test(u.hostname) && /\.mp4$/i.test(u.pathname)) {
     const fb = parseFb(url);
@@ -100,7 +101,7 @@ export function stripRangeParams(url) {
 
 // クエリのうち「どの動画か」を表しそうなものだけ残す(video.php?id=12 の id など)。
 // 署名・期限・トークン類や長いランダム値は、同じ動画でも毎回変わるので捨てる
-const VOLATILE = /^(token|sig|signature|s|h|l|expires?|expire|x-expires|exp|e|st|hash|auth|policy|key-pair-id|hdnts|hdnea|hmac|acl|x-amz-.+|_nc_.+|nc_.+|oh|oe|ccb|efg|vs|tag|t|ts|time|timestamp|_|range|bytes|bytestart|byteend|ver|v)$/i;
+const VOLATILE = /^(token|sig|signature|s|h|l|expires?|expire|x-expires|exp|e|st|hash|auth|policy|key-pair-id|hdnts|hdnea|hmac|acl|x-amz-.+|_nc_.+|nc_.+|oh|oe|ccb|efg|vs|tag|t|ts|time|timestamp|_|range|bytes|bytestart|byteend|ver)$/i;
 function stableQuery(u) {
   const keep = [...u.searchParams].filter(([k, v]) => !VOLATILE.test(k) && v.length <= 20).sort(([a], [b]) => (a < b ? -1 : 1));
   return keep.length ? "?" + keep.map(([k, v]) => `${k}=${v}`).join("&") : "";
@@ -126,7 +127,10 @@ export function twitterAsset(u) {
   return m ? "tw" + m[1] : null;
 }
 
-// 一覧に並ぶ動画の単位(バッジの件数表示用)
+// 「同じ動画」の単位。ページから読んだ ID(asset)があればそれを優先する(バッジの件数・候補から消す判定に使う)
+export const unitKey = (e) => (e.asset ? "a:" + e.asset : logicalKey(e));
+
+// 検出エントリーごとのキー(プレイリスト・ファイル単位)
 export function logicalKey(e) {
   if (e.kind === "hls" || e.kind === "dash") { const u = new URL(e.url); return (e.kind === "hls" ? "h:" : "d:") + u.origin + u.pathname + stableQuery(u); }
   return e.asset ? "a:" + e.asset : "f:" + fileKey(e.url);

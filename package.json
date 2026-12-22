@@ -4,6 +4,13 @@
   "type": "module",
   "description": "ページが読み込んだ動画を検出して保存する Chrome 拡張機能",
   "scripts": {
-    "test": "node tests/unit.mjs && node tests/detect.mjs && node tests/dash.mjs && node tests/background.mjs"
+    "test": "node tests/unit.mjs && node tests/detect.mjs && node tests/dash.mjs && node tests/background.mjs",
+    "e2e": "node tests/e2e.mjs"
+  },
+  "version": "0.10.0",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tuikaDLC/hls-grabber.git"
   }
 }

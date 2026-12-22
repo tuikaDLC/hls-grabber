@@ -54,5 +54,9 @@ console.log("T2 PASSED");
   const r = (total) => det.classify({ url: "https://www.youtube.com/s/search/audio/open.mp3", type: "media", statusCode: 206, responseHeaders: [{ name: "content-type", value: "audio/mpeg" }, { name: "content-range", value: `bytes 0-1/${total}` }] });
   assert.equal(r(9000), null);
   assert.equal(r(5 * 1024 * 1024).kind, "file");
-  console.log("T5 PASSED (効果音を除外)");
+  // 失敗応答の m3u8 は拾わない / v= は動画の ID として区別する
+  assert.equal(det.classify({ url: "https://a.b/x.m3u8", type: "xmlhttprequest", statusCode: 404, responseHeaders: [] }), null);
+  assert.notEqual(det.fileKey("https://a.b/watch.php?v=aaa"), det.fileKey("https://a.b/watch.php?v=bbb"));
+  assert.equal(det.unitKey({ kind: "hls", url: "https://video.twimg.com/ext_tw_video/9/pu/pl/a.m3u8", asset: "tw9" }), "a:tw9");
+  console.log("T5 PASSED (効果音を除外・失敗応答・v= の区別)");
 }

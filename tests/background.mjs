@@ -18,7 +18,7 @@ globalThis.chrome = {
   declarativeNetRequest: { getSessionRules: async () => rules, updateSessionRules: async ({ removeRuleIds, addRules }) => { rules = rules.filter((r) => !removeRuleIds.includes(r.id)).concat(addRules || []); } },
   runtime: { id: "extid", onInstalled: ev(), getURL: (p) => "chrome-extension://extid/" + p, getContexts: async () => (offscreen ? [{}] : []), sendMessage: async (m) => { if (m.target === "offscreen") toOff.push(m); }, onMessage: msg, onConnect: ev() },
   offscreen: { createDocument: async () => { offscreen = true; }, closeDocument: async () => { offscreen = false; } },
-  notifications: { create: async (o) => { notes.push(o); return "n" + notes.length; }, onClicked: ev(), clear() {} },
+  notifications: { create: async (id, o) => { notes.push({ ...o, id }); return id; }, onClicked: ev(), clear() {} },
   contextMenus: { removeAll: (cb) => cb?.(), create: (o) => menus.push(o), onClicked: menuClick },
   downloads: { download: async (o) => { const id = ++dlId; dls.set(id, o); return id; }, search: async ({ id }) => [{ id, state: "in_progress" }], cancel: async () => {}, onChanged: dlch },
 };
@@ -127,7 +127,8 @@ console.log("BG PASSED");
   dlch.fire({ id: before + 1, state: { current: "complete" } }); await tick();
   const hist = chrome.storage.local.d.history;
   assert.equal(hist.length, 1); assert.equal(hist[0].mediaKey, "a:tw1"); assert.equal(hist[0].files[0].filename, "動画H.mp4");
-  assert.ok(notes.some((n) => n.title === "保存しました")); console.log("✓ 完了で履歴に追加・通知");
+  const done = notes.findLast((n) => n.title === "保存しました");
+  assert.ok(done && done.id.startsWith(`hg:${before + 1}:`)); console.log("✓ 完了で履歴に追加・通知(通知 ID に保存先の ID)");
   await bg({ type: "history-remove", id: "h1" }); await tick();
   assert.equal(chrome.storage.local.d.history.length, 0); console.log("✓ 履歴から削除");
   await chrome.storage.local.set({ notify: false });
@@ -163,4 +164,18 @@ console.log("BG PASSED");
   await tick();
   assert.ok(!S.tab31 || S.tab31.length === 0); console.log("✓ YouTube のタブは記録しない");
   console.log("BG6 PASSED");
+}
+
+// 消した動画(asset)は別の画質のプレイリストが来ても出さない / キャンセル済みジョブのエラーは無視
+{
+  const tw = (p) => ({ tabId: 41, url: `https://video.twimg.com/ext_tw_video/77/pu/pl/${p}.m3u8`, type: "xmlhttprequest", statusCode: 200, responseHeaders: [] });
+  wr2.fire(tw("master")); await tick();
+  assert.equal(S.tab41.length, 1);
+  await bg({ type: "dismiss", tabId: 41, keys: ["a:tw77"] }); await tick();
+  wr2.fire(tw("720p")); await tick();
+  assert.equal(S.tab41.length, 0); console.log("✓ 消した動画は別プレイリストでも再表示しない");
+  const n0 = notes.length;
+  await bg({ type: "error", id: "no-such-job", message: "x" }); await tick();
+  assert.equal(notes.length, n0); console.log("✓ 存在しないジョブのエラーは無視");
+  console.log("BG7 PASSED");
 }

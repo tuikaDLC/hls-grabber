@@ -216,7 +216,9 @@
   window.fetch = async function (...args) {
     const res = await origFetch.apply(this, args);
     try {
-      if (/json|javascript|text/.test(res.headers.get("content-type") || "")) res.clone().text().then(scanText, () => {});
+      // 終わりのないストリーム(text/event-stream)は複製すると溜まり続けるので読まない
+      const ct = res.headers.get("content-type") || "";
+      if (/json|javascript|text/.test(ct) && !/event-stream/.test(ct)) res.clone().text().then(scanText, () => {});
     } catch {}
     return res;
   };

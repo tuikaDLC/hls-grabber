@@ -1,4 +1,4 @@
-import { classify, logicalKey } from "./detect.js";
+import { classify, logicalKey, unitKey } from "./detect.js";
 import { serviceOf } from "./services.js";
 
 const MAX_ENTRIES = 300;
@@ -21,7 +21,7 @@ async function resolveTab(d) {
 }
 
 async function updateBadge(tabId, list) {
-  const n = new Set(list.filter((e) => e.track !== "audio").map(logicalKey)).size;
+  const n = new Set(list.filter((e) => e.track !== "audio").map(unitKey)).size;
   await chrome.action.setBadgeText({ tabId, text: n ? String(n) : "" }).catch(() => {});
 }
 
@@ -31,7 +31,8 @@ function addEntry(d, entry) {
     if (tabId < 0) return;
     const key = "tab" + tabId, dkey = "dismiss" + tabId;
     const got = await chrome.storage.session.get([key, dkey]);
-    if ((got[dkey] || []).includes(logicalKey(entry))) return; // 一覧から消したもの
+    const dis = got[dkey] || [];
+    if (dis.includes(logicalKey(entry)) || dis.includes(unitKey(entry))) return; // 一覧から消したもの
     const cur = got[key] || [];
     // 同じ URL、またはトークン・範囲指定だけ違う同じファイル/プレイリスト → 新しい URL に差し替えるだけ
     const lk = entry.kind === "file" && entry.asset ? null : logicalKey(entry);
@@ -119,7 +120,7 @@ function dismiss(tabId, keys) {
     const key = "tab" + tabId, dkey = "dismiss" + tabId;
     const got = await chrome.storage.session.get([key, dkey]);
     const dis = [...new Set([...(got[dkey] || []), ...keys])].slice(-1000);
-    const cur = (got[key] || []).filter((e) => !dis.includes(logicalKey(e)));
+    const cur = (got[key] || []).filter((e) => !dis.includes(logicalKey(e)) && !dis.includes(unitKey(e)));
     await chrome.storage.session.set({ [key]: cur, [dkey]: dis });
     await updateBadge(tabId, cur);
   });
@@ -198,7 +199,7 @@ chrome.runtime.onConnect.addListener((port) => {
 // ================= ダウンロードキュー =================
 // 状態は storage.session の "jobs" に置き、ポップアップが購読する
 let chain = Promise.resolve();
-const locked = (fn) => (chain = chain.then(fn).catch((e) => console.error(e)));
+const locked = (fn) => (chain = chain.then(fn).catch((e) => console.warn("queue:", e?.message || e)));
 
 const getJobs = async () => (await chrome.storage.session.get("jobs")).jobs || [];
 const putJobs = (jobs) => chrome.storage.session.set({ jobs });
@@ -280,21 +281,20 @@ async function addHistory(j, dls) {
 }
 
 // ================= 完了通知 =================
-const noteTarget = new Map(); // 通知 ID -> ダウンロード ID
+// 通知 ID にダウンロード ID を入れておく(Service Worker が眠ったあとのクリックでも保存先を開ける)
 async function notify(title, message, downloadId) {
   const { notify: on } = await chrome.storage.local.get("notify");
   if (on === false) return;
   try {
-    const id = await chrome.notifications.create({
+    await chrome.notifications.create(`hg:${downloadId || 0}:${crypto.randomUUID()}`, {
       type: "basic", iconUrl: chrome.runtime.getURL("icons/icon128.png"), title, message: String(message || "").slice(0, 200),
     });
-    if (downloadId) noteTarget.set(id, downloadId);
   } catch (e) {
     console.info("notify:", e?.message);
   }
 }
 chrome.notifications.onClicked.addListener((id) => {
-  const d = noteTarget.get(id);
+  const d = +(/^hg:(\d+):/.exec(id)?.[1] || 0);
   if (d) chrome.downloads.show(d);
   chrome.notifications.clear(id);
 });
@@ -327,7 +327,8 @@ async function startSave(msg) {
     }
   } catch (e) {
     for (const d of dls) chrome.downloads.cancel(d.id).catch(() => {});
-    await putJobs(patch(await getJobs(), msg.id, { state: "error", text: "保存に失敗: " + e.message }));
+    const canceled = /cancel/i.test(e?.message || ""); // 「名前を付けて保存」でキャンセルした場合
+    await putJobs(patch(await getJobs(), msg.id, { state: "error", text: canceled ? "保存がキャンセルされました" : "保存に失敗: " + e.message }));
     toOffscreen({ type: "cleanup", id: msg.id });
     await pump();
     return;
@@ -352,7 +353,8 @@ async function handle(msg) {
         subs: !!msg.subs, // HLS / DASH の字幕トラックも保存する
         subFiles: (Array.isArray(msg.subFiles) ? msg.subFiles : []).slice(0, 10)
           .filter((x) => /^https:/.test(x?.url || "")).map((x) => ({ url: String(x.url), lang: String(x.lang || "").slice(0, 20) })),
-        mediaKey: String(msg.mediaKey || ""), page: String(msg.ref || ""), ref: msg.ref || "", title: msg.title, label: msg.label || "", service: String(msg.service || ""),
+        mediaKey: String(msg.mediaKey || ""), page: String(msg.ref || ""), ref: String(msg.ref || ""),
+        title: String(msg.title || "video"), label: String(msg.label || ""), service: String(msg.service || ""),
         mp4: !!msg.mp4, state: "queued", text: "待機中", value: 0, max: 1,
       });
       await putJobs(jobs);
@@ -367,12 +369,15 @@ async function handle(msg) {
     case "save":
       await startSave(msg);
       break;
-    case "error":
-      await putJobs(patch(jobs, msg.id, { state: "error", text: "エラー: " + msg.message }));
-      notify("保存できませんでした", `${jobs.find((x) => x.id === msg.id)?.title || ""}: ${msg.message}`);
+    case "error": {
       toOffscreen({ type: "cleanup", id: msg.id });
+      const j = jobs.find((x) => x.id === msg.id);
+      if (j?.state !== "running") break; // キャンセル済みなど
+      await putJobs(patch(jobs, msg.id, { state: "error", text: "エラー: " + msg.message }));
+      notify("保存できませんでした", `${j.title}: ${msg.message}`);
       await pump();
       break;
+    }
     case "cancel": {
       const j = jobs.find((x) => x.id === msg.id);
       if (!j) break;
@@ -451,12 +456,13 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     const page = tab?.url || info.pageUrl || "";
     locked(() => handle({
       type: "enqueue", kind, url, ref: page, title: (tab?.title || "").trim() || "video",
-      service: serviceOf(page)?.name || "", mediaKey: "f:" + url.split("?")[0], subs: true,
+      service: serviceOf(page)?.name || "", mediaKey: logicalKey({ kind, url }), subs: true,
     }));
     notify("保存を開始しました", (tab?.title || url).slice(0, 120));
     return;
   }
-  chrome.action.openPopup().catch(() => notify("ツールバーの HLS Grabber から選んでください", "この動画はページ内で組み立てて再生されているため、一覧から保存します"));
+  // openPopup は Chrome 127 以降。使えない・開けないときは通知で案内する
+  Promise.resolve().then(() => chrome.action.openPopup()).catch(() => notify("ツールバーの HLS Grabber から選んでください", "この動画はページ内で組み立てて再生されているため、一覧から保存します"));
 });
 
 // Service Worker 起動時: 取り残されたジョブ・ルールを整理

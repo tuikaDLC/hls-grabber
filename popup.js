@@ -674,7 +674,9 @@ function siteBar(tab, svc) {
 addEventListener("unhandledrejection", (e) => { e.preventDefault(); console.info("unhandled:", e.reason); });
 
 (async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  // popup.html?tab=<タブID> で開くと、そのタブの検出結果を表示する(別ウィンドウでの表示・自動テスト用)
+  const forced = +new URLSearchParams(location.search).get("tab");
+  const tab = forced ? await chrome.tabs.get(forced).catch(() => null) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   if (!tab) { showEmpty(); return; }
   tabId = tab.id;
   ref = tab.url || "";
@@ -747,7 +749,8 @@ addEventListener("unhandledrejection", (e) => { e.preventDefault(); console.info
     const s = serviceOf(page);
     const kindLabel = unit.info ? "最高画質を取得済み" : unit.type === "hls" ? "HLS" : unit.type === "dash" ? "DASH" : "動画ファイル";
     // 同じ動画かどうかの判定キー(保存履歴との照合に使う)
-    unit.mediaKey = unit.info ? "a:" + unit.info.asset : unit.entry ? logicalKey(unit.entry) : "f:" + pathKey(srcText);
+    // (file 単位の unit.key は "a:<ID>" か "f:<ファイルのキー>" で、右クリック保存の履歴とも一致する)
+    unit.mediaKey = unit.info ? "a:" + unit.info.asset : unit.entry ? logicalKey(unit.entry) : unit.key;
     const c = makeCard({
       mediaKey: unit.mediaKey,
       onPick: updateBulk,

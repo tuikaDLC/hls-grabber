@@ -26,17 +26,20 @@ function progress(id, text, value, max, force = false) {
 
 // ---- OPFS ----
 const root = navigator.storage.getDirectory();
-const jobDir = async (id) => (await root).getDirectoryHandle("job-" + id, { create: true });
+// offscreen は実行中ジョブが無いときに閉じるので、起動時に残っているものは前回の残骸。
+// 片付けが終わってからジョブ用フォルダを作る(新しいジョブのフォルダを巻き込んで消さないため)
+const swept = (async () => {
+  const r = await root;
+  const names = [];
+  for await (const name of r.keys()) names.push(name);
+  for (const name of names) await r.removeEntry(name, { recursive: true }).catch(() => {});
+})().catch(() => {});
+const jobDir = async (id) => { await swept; return (await root).getDirectoryHandle("job-" + id, { create: true }); };
 async function cleanup(id) {
   for (const u of urls.get(id) || []) URL.revokeObjectURL(u);
   urls.delete(id);
   await (await root).removeEntry("job-" + id, { recursive: true }).catch(() => {});
 }
-// offscreen は実行中ジョブが無いときに閉じるので、起動時に残っているものは前回の残骸
-(async () => {
-  const r = await root;
-  for await (const name of r.keys()) await r.removeEntry(name, { recursive: true }).catch(() => {});
-})();
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.target !== "offscreen") return;
@@ -79,12 +82,16 @@ async function ensureHosts(id, list, signal) {
 async function segsToFile(dir, name, list, signal, onDone) {
   const fh = await dir.getFileHandle(name, { create: true });
   const w = await fh.createWritable();
+  // 1つ失敗したら、並行して取りに行っている残りも止める
+  const inner = new AbortController();
+  const stop = () => inner.abort();
+  signal.addEventListener("abort", stop, { once: true });
   try {
     const pending = [];
     let i = 0;
     const start = () => {
       const s = list[i++];
-      const p = getBlob(s.url, { signal, range: s.range });
+      const p = getBlob(s.url, { signal: inner.signal, range: s.range });
       p.catch(() => {});
       pending.push(p);
     };
@@ -97,8 +104,11 @@ async function segsToFile(dir, name, list, signal, onDone) {
     }
     await w.close();
   } catch (e) {
+    inner.abort();
     await w.abort().catch(() => {});
     throw e;
+  } finally {
+    signal.removeEventListener("abort", stop);
   }
   return fh.getFile();
 }
@@ -165,7 +175,12 @@ function save(id, files, note = "") {
 }
 
 const baseName = (title) => safeName(title) || "video_" + Date.now();
-const extOf = (url, fallback) => (/\.([a-z0-9]{2,4})$/i.exec(new URL(url).pathname)?.[1] || fallback).toLowerCase();
+// URL の拡張子。動画・音声として知られたものだけ採用する(play.php などを拡張子にしない)
+const MEDIA_EXTS = new Set(["mp4", "m4v", "webm", "mov", "mkv", "m4a", "mp3", "aac", "ogg", "ogv", "opus", "wav", "flac", "ts", "flv", "avi"]);
+const extOf = (url, fallback) => {
+  const ext = /\.([a-z0-9]{2,4})$/i.exec(new URL(url).pathname)?.[1]?.toLowerCase();
+  return MEDIA_EXTS.has(ext) ? ext : fallback;
+};
 
 // 映像と音声を1つの mp4 にまとめる。できなければ別々のファイルで保存
 async function muxOrSplit(id, dir, v, a, vExt, aExt, title, signal) {
@@ -365,6 +380,9 @@ async function collectSubs(job, dir, signal, { hls = [], dash = [] }) {
   }));
   if (!tasks.length) return;
   progress(job.id, "字幕をダウンロード中…", 1, 1, true);
+  // 字幕のホストにも Referer を付ける(他のジョブと競合していたら待たずに諦める)
+  const subHosts = [...new Set([...hls.map((s) => s.url), ...dash.map((t) => t.file), ...(job.subFiles || []).map((t) => t.url)].filter(Boolean).map(hostOf))];
+  await chrome.runtime.sendMessage({ target: "background", type: "acquire", id: job.id, hosts: subHosts }).catch(() => {});
   for (const [k, t] of tasks.entries()) {
     if (signal.aborted) return;
     try {
